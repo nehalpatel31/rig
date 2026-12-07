@@ -98,7 +98,34 @@ async function callLLM(system: string, user: string): Promise<string> {
     throw new Error(`OpenAI error: ${JSON.stringify(data)}`);
   }
 
-  throw new Error('No GEMINI_API_KEY or OPENAI_API_KEY configured');
+  const azureKey = process.env.AZURE_OPENAI_KEY;
+  const azureEndpoint = process.env.AZURE_OPENAI_ENDPOINT;
+  const azureDeployment = process.env.AZURE_OPENAI_DEPLOYMENT;
+  if (azureKey && azureEndpoint && azureDeployment) {
+    const base = azureEndpoint.replace(/\/$/, '');
+    const res = await fetch(
+      `${base}/openai/deployments/${azureDeployment}/chat/completions?api-version=2024-10-21`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'api-key': azureKey,
+        },
+        body: JSON.stringify({
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user },
+          ],
+        }),
+      },
+    );
+    const data = (await res.json()) as any;
+    const text = data?.choices?.[0]?.message?.content;
+    if (text) return text;
+    throw new Error(`Azure OpenAI error: ${JSON.stringify(data)}`);
+  }
+
+  throw new Error('No GEMINI_API_KEY, OPENAI_API_KEY, or AZURE_OPENAI_KEY configured');
 }
 
 async function handlePulse(payload: { phrase?: string; tracker?: string; reply: string }) {
@@ -161,7 +188,8 @@ async function handleTest(payload: { issue: number; reply: string; files: Record
       .join('\n\n')}`,
   );
 
-  const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+  const match = raw.match(/\{[\s\S]*\}/);
+  const cleaned = match ? match[0] : raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
   const parsed = JSON.parse(cleaned) as { path: string; test: string; red: string };
 
   await fetch(payload.reply, {
@@ -196,10 +224,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
 
     const payload = JSON.parse(rawBody);
-    if (payload.kind === 'pulse') {
-      await handlePulse(payload);
-    } else if (payload.kind === 'test') {
-      await handleTest(payload);
+    try {
+      if (payload.kind === 'pulse') {
+        await handlePulse(payload);
+      } else if (payload.kind === 'test') {
+        await handleTest(payload);
+      }
+    } catch (err) {
+      console.error('Handler error:', err);
     }
 
     res.writeHead(202, { 'content-type': 'application/json' });
