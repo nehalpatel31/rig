@@ -56,7 +56,7 @@ function verifyWebhook(
   return false;
 }
 
-async function callLLM(system: string, user: string): Promise<string> {
+async function callLLM(system: string, user: string, jsonMode = false): Promise<string> {
   const geminiKey = process.env.GEMINI_API_KEY;
   if (geminiKey) {
     const res = await fetch(
@@ -67,6 +67,7 @@ async function callLLM(system: string, user: string): Promise<string> {
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: system }] },
           contents: [{ role: 'user', parts: [{ text: user }] }],
+          ...(jsonMode ? { generationConfig: { responseMimeType: 'application/json' } } : {}),
         }),
       },
     );
@@ -186,6 +187,7 @@ async function handleTest(payload: { issue: number; reply: string; files: Record
     `Issue #${payload.issue}\n\nFiles:\n${Object.entries(payload.files)
       .map(([k, v]) => `--- ${k} ---\n${v}`)
       .join('\n\n')}`,
+    true,
   );
 
   const match = raw.match(/\{[\s\S]*\}/);
